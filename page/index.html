@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>PySRF: reveal the dimensions behind similarity</title>
+  <meta name="description" content="Similarity-Based Representation Factorization reveals interpretable dimensions from representational similarities.">
+  <link rel="preconnect" href="https://rsms.me/">
+  <link rel="stylesheet" href="https://rsms.me/inter/inter.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="bar">
+    <a class="brand" href="#top">PySRF</a>
+    <nav aria-label="Main">
+      <a href="https://arxiv.org/abs/2605.26921">Paper</a>
+      <a href="https://florianmahner.github.io/pysrf/">Docs</a>
+      <a href="https://github.com/florianmahner/pysrf">GitHub</a>
+    </nav>
+  </header>
+
+  <main id="top">
+    <section class="story" data-state="0">
+      <div class="stage">
+        <svg id="scene" viewBox="0 0 1200 640" role="img" aria-label="Animated walkthrough of similarity-based representation factorization on a toy set of 26 items"></svg>
+
+        <div class="hero">
+          <p class="eyebrow">Similarity-Based Representation Factorization</p>
+          <h1>Reveal the dimensions behind similarity.</h1>
+          <p class="lead">SRF turns any similarity matrix into a small set of non-negative, interpretable dimensions.</p>
+          <p class="actions">
+            <a class="button solid" href="https://arxiv.org/abs/2605.26921">Read the paper</a>
+            <a class="button" href="https://github.com/florianmahner/pysrf">Get PySRF</a>
+          </p>
+          <p class="hint">Scroll</p>
+        </div>
+
+        <div class="captions">
+          <div class="caption"></div>
+          <div class="caption">
+            <h2>Representations are studied through similarities.</h2>
+            <p>Objects, words, images, neurons. Every pair is compared, and edges connect similar items.</p>
+          </div>
+          <div class="caption">
+            <h2>A similarity matrix records how similar every pair is.</h2>
+            <p>It does not reveal which properties drive the similarity.</p>
+          </div>
+          <div class="caption">
+            <h2>SRF factorizes it into a few non-negative dimensions.</h2>
+            <p><span class="math">S ≈ WW<sup>⊤</sup></span> Each row of <span class="math">W</span> holds one item's loadings. Fitted live in your browser.</p>
+          </div>
+          <div class="caption">
+            <h2>Dimensions act as soft community memberships.</h2>
+            <p>A meatball is food and round. A wheel is round and part of a vehicle.</p>
+          </div>
+          <div class="caption">
+            <h2>Most similarity data are incomplete.</h2>
+            <p>Here, half of all pairs were never measured.</p>
+          </div>
+          <div class="caption">
+            <h2>SRF learns from the observed pairs and predicts the rest.</h2>
+            <p>Nothing is imputed. Held-out R² is <span id="r2"></span> in this run.</p>
+          </div>
+          <div class="caption">
+            <h2>Cross-validation selects the number of dimensions.</h2>
+            <p>Held-out error is lowest at <span id="best"></span> dimensions.</p>
+          </div>
+        </div>
+        <p class="note">Toy example, computed in the browser with a simplified solver</p>
+      </div>
+    </section>
+
+    <section class="block">
+      <p class="eyebrow">Use it</p>
+      <h2>Three lines from similarity to dimensions.</h2>
+      <div class="code">
+        <button data-copy="#install">Copy</button>
+        <pre id="install">pip install "git+https://github.com/florianmahner/pysrf.git"</pre>
+      </div>
+      <div class="code">
+        <button data-copy="#usage">Copy</button>
+<pre id="usage"><span class="k">from</span> pysrf <span class="k">import</span> SRF, cross_val_score
+
+cv = cross_val_score(s, range(1, 21), random_state=42)
+model = SRF(rank=cv.model_rank, random_state=42)
+w = model.fit_transform(s)</pre>
+      </div>
+    </section>
+
+    <section class="block">
+      <p class="eyebrow">Where it applies</p>
+      <h2>Any symmetric, non-negative similarity matrix.</h2>
+      <ul class="tiles">
+        <li style="--tint: var(--rose)"><h3>Behavior</h3><p>Similarity judgments, from pairwise ratings to triplet odd-one-out tasks.</p></li>
+        <li style="--tint: var(--teal)"><h3>Brain</h3><p>fMRI, electrophysiology and other neural recordings.</p></li>
+        <li style="--tint: var(--sky)"><h3>Models</h3><p>Kernels built from deep neural network activations.</p></li>
+        <li style="--tint: var(--sand)"><h3>Graphs</h3><p>Sparse, partially observed networks such as word associations.</p></li>
+      </ul>
+    </section>
+
+    <section class="block">
+      <p class="eyebrow">Paper</p>
+      <h2>Similarity-based representation factorization for revealing interpretable dimensions in representational data</h2>
+      <p class="authors">Florian P. Mahner*, Ka Chun Lam*, Francisco Pereira, Martin N. Hebart <span>* equal contribution</span></p>
+      <div class="code">
+        <button data-copy="#bibtex">Copy</button>
+<pre id="bibtex">@article{mahner2026srf,
+  title   = {Similarity-based representation factorization for revealing
+             interpretable dimensions in representational data},
+  author  = {Mahner, Florian P. and Lam, Ka Chun and Pereira, Francisco
+             and Hebart, Martin N.},
+  journal = {arXiv preprint arXiv:2605.26921},
+  year    = {2026}
+}</pre>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <a href="https://arxiv.org/abs/2605.26921">arXiv</a>
+    <a href="https://florianmahner.github.io/pysrf/">Documentation</a>
+    <a href="https://github.com/florianmahner/pysrf">GitHub</a>
+  </footer>
+
+  <script src="srf.js"></script>
+  <script src="story.js"></script>
+</body>
+</html>
