@@ -11,7 +11,9 @@ import warnings
 
 import numpy as np
 
-from ._steps import AdmmStep, BsumStep
+from scipy.sparse import csr_matrix
+
+from ._steps import AdmmStep, BsumStep, AdmmState
 
 # This module is only imported when the compiled extension is absent
 warnings.warn(
@@ -28,7 +30,7 @@ BACKEND = "python"
 INNER_TOL = 1e-6
 
 
-def bsum_step(x, w, ss_x=None):
+def bsum_step(x: np.ndarray, w: np.ndarray, ss_x: float | None = None) -> BsumStep:
     """Measure the fit of WW' to x without forming the n x n product.
 
     ss_x is <X, X>, constant across iterations; pass it to skip the
@@ -96,9 +98,11 @@ def _dot(a: np.ndarray, b: np.ndarray) -> float:
 
 
 def update_w(
-    m: np.ndarray,
+    m: np.ndarray | csr_matrix,
     w0: np.ndarray,
     max_iter: int = 100,
+    *,
+    previous: np.ndarray | None = None,
 ) -> np.ndarray:
     """Block successive upper-bound minimization (BSUM) for SymNMF.
 
@@ -124,6 +128,8 @@ def update_w(
     w : ndarray of shape (n, r)
         Optimized embedding matrix
     """
+    if previous is not None:
+        m = previous @ previous.T + m.toarray()
     w = w0.copy()
     n, r = w.shape
     wtw = w.T @ w
@@ -230,44 +236,11 @@ def update_lambda_(
     lam += rho * (v - x_hat)
 
 
-def admm_step_(
-    x: np.ndarray,
-    obs: np.ndarray,
-    x_hat: np.ndarray,
-    v: np.ndarray,
-    lam: np.ndarray,
-    target: np.ndarray,
-    rho: float,
-    bound_min: float | None = None,
-    bound_max: float | None = None,
-) -> tuple:
-    """Update V, the dual variables and the next solver target in place.
-
-    Performs the V update, dual ascent and solver-target computation of
-    one ADMM iteration.
-
-    Parameters
-    ----------
-    x : ndarray of shape (n, n)
-        Similarity matrix, zero at unobserved entries
-    obs : uint8 ndarray of shape (n, n)
-        Observation mask (viewed as uint8 for the compiled signature)
-    x_hat : ndarray of shape (n, n)
-        Current reconstruction WW'
-    v, lam, target : ndarray of shape (n, n)
-        Auxiliary variable, dual variables and next solver target,
-        all updated in place
-    rho : float
-        Penalty weight for the constraint V = WW'
-    bound_min, bound_max : float or None
-        Bounds on V entries
-
-    Returns
-    -------
-    step : AdmmStep
-        Measured inner products of the updated iteration state
-    """
-    observed_mask = obs.view(bool)
+def admm_step_(state: AdmmState, w: np.ndarray, rho: float) -> AdmmStep:
+    x, observed_mask = state.x, state.observed
+    x_hat, v, lam, target = state.x_hat, state.v, state.lam, state.target
+    bound_min, bound_max = state.bounds
+    np.dot(w, w.T, out=x_hat)
     v_old = v.copy()
     update_v_(observed_mask, x, x_hat, lam, rho, bound_min, bound_max, v)
 

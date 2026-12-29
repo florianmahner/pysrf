@@ -1,22 +1,21 @@
 from collections import deque
-from unittest.mock import patch
 
 import numpy as np
 import pytest
 
 from pysrf import SRF, _bsum
 from pysrf.model import _initialize_w, _missing_steps
-from pysrf._steps import PROGRESS_WINDOW, AdmmStep
+from pysrf._steps import PROGRESS_WINDOW, AdmmStep, AdmmState
 
 
-@pytest.mark.skipif(_bsum.BACKEND != "cython", reason="Requires compiled kernels")
 def test_diagonal_update() -> None:
     x = np.zeros((4, 4))
     x[0, 0] = 1.0
     w = np.zeros((4, 1))
     w[0, 0] = 0.125
-    with patch.object(_bsum, "admm_step_", side_effect=AssertionError):
-        weights, _ = next(_missing_steps(x, x > 0, w, 1.5, None, 1))
+    state = AdmmState(x, x > 0, w, None, compiled=True)
+    assert state.previous is not None
+    weights = _bsum.update_w(state.target, w, max_iter=1, previous=state.previous)
     assert weights[0, 0] == pytest.approx(0.5)
 
 

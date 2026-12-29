@@ -19,7 +19,6 @@ from collections.abc import Iterator
 import numpy as np
 
 from tqdm import tqdm, trange
-from scipy.sparse import csr_matrix
 from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.exceptions import ConvergenceWarning
 from sklearn.utils.validation import (
@@ -30,7 +29,7 @@ from sklearn.utils.validation import (
 from sklearn.utils._param_validation import Real, Integral, Interval, StrOptions
 
 from . import _bsum
-from ._steps import PROGRESS_WINDOW, Step, AdmmStep
+from ._steps import PROGRESS_WINDOW, Step, AdmmStep, AdmmState
 from ._common import is_nan_marker, observation_mask
 
 logger = logging.getLogger(__name__)
@@ -106,44 +105,10 @@ def _missing_steps(
     bounds: tuple[float | None, float | None] | None,
     max_inner: int,
 ) -> Iterator[tuple[np.ndarray, AdmmStep]]:
-    bound_min, bound_max = bounds if bounds is not None else (None, None)
-    # Keep the four observed-entry arrays within one dense matrix of storage.
-    if (
-        _bsum.BACKEND == "cython"
-        and bound_min is None
-        and bound_max is None
-        and np.count_nonzero(observed_mask) <= min(x.size // 4, np.iinfo(np.int32).max)
-        and np.array_equal(observed_mask, observed_mask.T)
-        and np.array_equal(x, x.T)
-    ):
-        observed = x[observed_mask]
-        target = csr_matrix(observed_mask)
-        target.data = observed.copy()
-        ss_x = np.vdot(observed, observed)
-        lam = np.zeros_like(observed)
-        x_hat = np.zeros_like(observed)
-        previous = np.zeros_like(w)
-        while True:
-            w = _bsum.update_w_csr(target, previous, w, max_inner)
-            yield w, _bsum.admm_step_csr_(
-                target, observed, lam, x_hat, previous, w, rho, ss_x
-            )
-            previous = w
-
-    lam = np.zeros_like(x)
-    v = x.copy()
-    x_hat = np.empty_like(x)
-    # First solver target: lam / rho + v with lam = 0 is v
-    target = v.copy()
-    # The compiled kernel reads the mask as a uint8 buffer
-    obs = observed_mask.view(np.uint8)
-
+    state = AdmmState(x, observed_mask, w, bounds, compiled=_bsum.BACKEND == "cython")
     while True:
-        w = _bsum.update_w(target, w, max_iter=max_inner)
-        np.dot(w, w.T, out=x_hat)
-        yield w, _bsum.admm_step_(
-            x, obs, x_hat, v, lam, target, rho, bound_min, bound_max
-        )
+        w = _bsum.update_w(state.target, w, max_iter=max_inner, previous=state.previous)
+        yield w, _bsum.admm_step_(state, w, rho)
 
 
 class SRF(TransformerMixin, BaseEstimator):
