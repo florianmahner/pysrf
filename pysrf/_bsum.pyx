@@ -2,14 +2,14 @@
 # cython: boundscheck=False, wraparound=False, cdivision=True, nonecheck=False, language_level=3
 # distutils: define_macros=NPY_NO_DEPRECATED_API=NPY_1_7_API_VERSION
 
-# Cython implementations of the block successive upper bound minimization
+# Cython implementation of the block successive upper bound minimization
 # algorithm for symmetric nonnegative matrix factorization.
 # See Shi et al. (2016) for more details.
 # Reference: Shi et al. (2016) "Inexact Block Coordinate Descent Methods For
 # Symmetric Nonnegative Matrix Factorization".
 # Link: https://arxiv.org/abs/1608.02649
 #
-# The update_w solvers call the factorization target `m` to match the
+# The update_w solver calls the factorization target `m` to match the
 # notation of the original derivations in the paper.
 
 import numpy as np
@@ -20,7 +20,7 @@ from ._steps import AdmmState, AdmmStep, BsumStep
 from libc.math cimport fabs, sqrt, cbrt
 from cython.parallel cimport prange
 from scipy.sparse import csr_matrix
-from scipy.linalg.cython_blas cimport ddot, daxpy, dgemv, dgemm
+from scipy.linalg.cython_blas cimport ddot, daxpy, dgemm
 
 np.import_array()
 
@@ -30,7 +30,8 @@ BACKEND = "cython"
 INNER_TOL = 1e-6
 
 
-def bsum_step(x, w, ss_x=None):
+def bsum_step(x: np.ndarray, w: np.ndarray,
+              ss_x: float | np.float64 | None = None) -> BsumStep:
     """Measure the fit of WW' to x without forming the n x n product.
 
     ss_x is <X, X>, constant across iterations; pass it to skip the
@@ -45,8 +46,6 @@ def bsum_step(x, w, ss_x=None):
         ss_xw=np.einsum("ij,ij->", xw, w),
         ss_wwt=np.einsum("ij,ij->", wtw, wtw),
     )
-
-ctypedef np.float64_t DTYPE_t
 
 
 cdef inline double _quartic_root(double a, double b, double c, double d) nogil:
@@ -65,169 +64,6 @@ cdef inline double _quartic_root(double a, double b, double c, double d) nogil:
         root  = cbrt(tmp)
 
     return 0.0 if root < 0.0 else root
-
-
-cdef inline double _dot_product(double[:] a, double[:] b) nogil:
-    cdef int n = a.shape[0]
-    cdef int i
-    cdef double result = 0.0
-    for i in range(n):
-        result += a[i] * b[i]
-    return result
-
-
-# ---------------------------------------------------------------------------
-# Scalar Cython (per-row mw_i precomputation)
-# ---------------------------------------------------------------------------
-
-cpdef np.ndarray[DTYPE_t, ndim=2] update_w_scalar(double[:, ::1] m,
-                                                   double[:, ::1] w0,
-                                                   int max_iter=100):
-    cdef double tol = INNER_TOL
-    cdef int n = w0.shape[0]
-    cdef int r = w0.shape[1]
-    cdef np.ndarray[DTYPE_t, ndim=2] w = np.array(w0, copy=True)
-    cdef np.ndarray[DTYPE_t, ndim=2] wtw = np.dot(w.T, w)
-    cdef np.ndarray[DTYPE_t, ndim=1] diag = np.einsum("ij,ij->i", w, w)
-    cdef np.ndarray[DTYPE_t, ndim=1] mw_i = np.empty(r)
-
-    cdef double[:, :] w_view = w
-    cdef double[:, :] m_view = m
-    cdef double[:, :] wtw_view = wtw
-    cdef double[:] diag_view = diag
-    cdef double[:] mw_i_view = mw_i
-
-    cdef double a = 4.0
-    cdef int it, i, j, k
-    cdef double max_delta, old, b, c, d, new, delta, update_val, m_ik
-
-    for it in range(max_iter):
-        max_delta = 0.0
-        for i in range(n):
-            for j in range(r):
-                mw_i_view[j] = 0.0
-            for k in range(n):
-                m_ik = m_view[i, k]
-                for j in range(r):
-                    mw_i_view[j] += m_ik * w_view[k, j]
-
-            for j in range(r):
-                old = w_view[i, j]
-                b = 12.0 * old
-                c = 4.0 * ((diag_view[i] - m_view[i, i]) + wtw_view[j, j] + old * old)
-
-                # wtw_view[:, j] is a strided column slice of a C-contiguous array,
-                # creating a temporary memoryview per j-iteration. Not performance-
-                # critical since update_w is the scalar fallback, not the fast path.
-                d = 4.0 * _dot_product(w_view[i, :], wtw_view[:, j]) - 4.0 * mw_i_view[j]
-                new = _quartic_root(a, b, c, d)
-                delta = new - old
-
-                if fabs(delta) > max_delta:
-                    max_delta = fabs(delta)
-
-                diag_view[i] += new * new - old * old
-
-                for k in range(r):
-                    update_val = delta * w_view[i, k]
-                    wtw_view[j, k] += update_val
-                    wtw_view[k, j] += update_val
-
-                wtw_view[j, j] += delta * delta
-
-                w_view[i, j] = new
-
-        if max_delta < tol:
-            break
-
-    return w
-
-
-# ---------------------------------------------------------------------------
-# BLAS-2 dgemv variant
-# ---------------------------------------------------------------------------
-
-cpdef np.ndarray[DTYPE_t, ndim=2] update_w_blas(double[:, ::1] m,
-                                                 double[:, ::1] w0,
-                                                 int max_iter=100):
-    cdef double tol = INNER_TOL
-    cdef Py_ssize_t n = w0.shape[0]
-    cdef int r = w0.shape[1]
-
-    cdef np.ndarray[DTYPE_t, ndim=2] w = np.array(w0, copy=True)
-    cdef np.ndarray[DTYPE_t, ndim=2] wtw = np.dot(w.T, w)
-    cdef np.ndarray[DTYPE_t, ndim=1] diag = np.einsum("ij,ij->i", w, w)
-    cdef np.ndarray[DTYPE_t, ndim=1] mw_i_buf = np.empty(r)
-
-    # Raw C pointers; all arrays are C-contiguous
-    cdef double* w_p = <double*>w.data
-    cdef double* wtw_p = <double*>wtw.data
-    cdef double* diag_p = <double*>diag.data
-    cdef double* mwi_p = <double*>mw_i_buf.data
-    cdef double* m_p = &m[0, 0]
-
-    # BLAS parameters
-    cdef char trans_n = b'N'
-    cdef int blas_n = n
-    cdef int blas_r = r
-    cdef int inc_1 = 1
-    cdef double alpha_1 = 1.0
-    cdef double beta_0 = 0.0
-
-    cdef int it, i, j, k
-    cdef Py_ssize_t ir, jr, in_off
-    cdef double max_delta, old_val, b_coef, c_coef, d_coef
-    cdef double new_val, delta_val, dot_val
-
-    for it in range(max_iter):
-        max_delta = 0.0
-
-        for i in range(n):
-            ir = i * r
-            in_off = i * n
-
-            # mw_i = M[i,:] @ W = W^T @ M[i,:] via BLAS dgemv
-            # C row-major W(n,r) = Fortran col-major A(r,n) with lda=r, where A = W^T
-            # y = A @ x: trans='N', m=r, n=n, lda=r
-            dgemv(&trans_n, &blas_r, &blas_n, &alpha_1,
-                  w_p, &blas_r,
-                  &m_p[in_off], &inc_1,
-                  &beta_0, mwi_p, &inc_1)
-
-            for j in range(r):
-                jr = j * r
-                old_val = w_p[ir + j]
-
-                b_coef = 12.0 * old_val
-                c_coef = 4.0 * ((diag_p[i] - m_p[in_off + i]) + wtw_p[jr + j] + old_val * old_val)
-
-                # W[i,:] · WtW[j,:] via BLAS ddot (both contiguous rows of length r)
-                dot_val = ddot(&blas_r, &w_p[ir], &inc_1, &wtw_p[jr], &inc_1)
-
-                d_coef = 4.0 * dot_val - 4.0 * mwi_p[j]
-                new_val = _quartic_root(4.0, b_coef, c_coef, d_coef)
-                delta_val = new_val - old_val
-
-                if fabs(delta_val) > max_delta:
-                    max_delta = fabs(delta_val)
-
-                diag_p[i] += new_val * new_val - old_val * old_val
-
-                # WtW[j,:] += delta * W[i,:] via BLAS daxpy
-                daxpy(&blas_r, &delta_val, &w_p[ir], &inc_1, &wtw_p[jr], &inc_1)
-
-                # WtW[:,j] += delta * W[i,:] (strided column update)
-                for k in range(r):
-                    wtw_p[k * r + j] += delta_val * w_p[ir + k]
-
-                wtw_p[jr + j] += delta_val * delta_val
-
-                w_p[ir + j] = new_val
-
-        if max_delta < tol:
-            break
-
-    return w
 
 
 cdef inline double _update_row(int r, double* row, double* mw, double* gram,
@@ -301,12 +137,14 @@ def update_w(m: np.ndarray | csr_matrix, w0: np.ndarray, int max_iter=100,
     for it in range(max_iter):
         largest = 0.0
         if not factored:
+            # BLAS sees row-major MW as (MW).T = W.T @ M.T.
             dgemm(&trans, &trans, &r, &n, &n, &alpha, &w[0, 0], &r,
                   &dense[0, 0], &n, &beta, &mw[0, 0], &r)
 
         start = 0
         for i in range(n):
             if factored:
+                # M = U @ U.T + correction, with U fixed for this W subproblem.
                 for j in range(r):
                     mw[i, j] = 0.0
                 for j in range(r):
@@ -314,6 +152,7 @@ def update_w(m: np.ndarray | csr_matrix, w0: np.ndarray, int max_iter=100,
                 for k in range(indptr[i], indptr[i + 1]):
                     _add(r, correction[k], &w[indices[k], 0], &mw[i, 0])
             else:
+                # Apply earlier row changes in this block before updating row i.
                 for k in range(start, i):
                     daxpy(&r, &dense[i, k], &change[k - start, 0], &one,
                           &mw[i, 0], &one)
@@ -326,6 +165,7 @@ def update_w(m: np.ndarray | csr_matrix, w0: np.ndarray, int max_iter=100,
                 for j in range(r):
                     _add(r, u[i, j], &change[i - start, 0], &cross[j, 0])
             elif i + 1 == start + block_size and i + 1 < n:
+                # Apply the whole block of changes to the remaining rows of MW.
                 end = i + 1
                 remaining = n - end
                 dgemm(&trans, &trans, &r, &remaining, &block_size, &alpha,
@@ -548,6 +388,3 @@ def admm_step_(state: AdmmState, w: np.ndarray, double rho) -> AdmmStep:
         x_hat=norm_x_hat_sq,
         lam=norm_lam_sq,
     )
-
-
-update_w_blas_blocked = update_w

@@ -46,11 +46,18 @@ jobs:
           virtualenvs-create: true
           virtualenvs-in-project: true
 
-      - name: Install dependencies
-        run: poetry install -E dev
+      - name: Build PySRF
+        run: |
+          poetry install -E dev --no-root
+          poetry run python -m pip install --no-build-isolation --no-deps .
 
-      - name: Run tests
-        run: poetry run pytest tests/ -v
+      - name: Run tests against the installed extension
+        env:
+          OMP_NUM_THREADS: 1
+          OPENBLAS_NUM_THREADS: 1
+        run: |
+          poetry run python -I -c 'from pysrf._bsum import BACKEND; assert BACKEND == "cython"'
+          poetry run python -I -m pytest tests/ -v
 
   docs:
     runs-on: ubuntu-latest
