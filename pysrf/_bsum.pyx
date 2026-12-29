@@ -2,6 +2,16 @@
 # cython: boundscheck=False, wraparound=False, cdivision=True, nonecheck=False, language_level=3
 # distutils: define_macros=NPY_NO_DEPRECATED_API=NPY_1_7_API_VERSION
 
+# Cython implementation of the block successive upper bound minimization
+# algorithm for symmetric nonnegative matrix factorization.
+# See Shi et al. (2016) for more details.
+# Reference: Shi et al. (2016) "Inexact Block Coordinate Descent Methods For
+# Symmetric Nonnegative Matrix Factorization".
+# Link: https://arxiv.org/abs/1608.02649
+#
+# The update_w solver calls the factorization target `m` to match the
+# notation of the original derivations in the paper.
+
 import numpy as np
 cimport numpy as np
 cimport cython
@@ -127,12 +137,14 @@ def update_w(m: np.ndarray | csr_matrix, w0: np.ndarray, int max_iter=100,
     for it in range(max_iter):
         largest = 0.0
         if not factored:
+            # BLAS sees row-major MW as (MW).T = W.T @ M.T.
             dgemm(&trans, &trans, &r, &n, &n, &alpha, &w[0, 0], &r,
                   &dense[0, 0], &n, &beta, &mw[0, 0], &r)
 
         start = 0
         for i in range(n):
             if factored:
+                # M = U @ U.T + correction, with U fixed for this W subproblem.
                 for j in range(r):
                     mw[i, j] = 0.0
                 for j in range(r):
@@ -140,6 +152,7 @@ def update_w(m: np.ndarray | csr_matrix, w0: np.ndarray, int max_iter=100,
                 for k in range(indptr[i], indptr[i + 1]):
                     _add(r, correction[k], &w[indices[k], 0], &mw[i, 0])
             else:
+                # Apply earlier row changes in this block before updating row i.
                 for k in range(start, i):
                     daxpy(&r, &dense[i, k], &change[k - start, 0], &one,
                           &mw[i, 0], &one)
@@ -152,6 +165,7 @@ def update_w(m: np.ndarray | csr_matrix, w0: np.ndarray, int max_iter=100,
                 for j in range(r):
                     _add(r, u[i, j], &change[i - start, 0], &cross[j, 0])
             elif i + 1 == start + block_size and i + 1 < n:
+                # Apply the whole block of changes to the remaining rows of MW.
                 end = i + 1
                 remaining = n - end
                 dgemm(&trans, &trans, &r, &remaining, &block_size, &alpha,
