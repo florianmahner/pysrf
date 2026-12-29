@@ -12,6 +12,8 @@ from typing import NamedTuple
 
 import numpy as np
 
+from scipy.sparse import csr_matrix
+
 
 def _relative_fit(reconstruction: float, ss_x: float) -> float:
     """||X - WW'||_F / ||X||_F over observed entries (zero when X is)."""
@@ -78,6 +80,44 @@ class BsumStep(NamedTuple):
             "rec_error": self.rec_error,
             "evar": _explained_variance(self.reconstruction, total_ss),
         }
+
+
+class AdmmState:
+    target: np.ndarray | csr_matrix
+    previous: np.ndarray | None
+    v: np.ndarray | None
+
+    def __init__(
+        self,
+        x: np.ndarray,
+        observed: np.ndarray,
+        w: np.ndarray,
+        bounds: tuple[float | None, float | None] | None,
+        *,
+        compiled: bool,
+    ) -> None:
+        self.bounds = bounds if bounds is not None else (None, None)
+        self.observed = observed
+        # The four observed-entry arrays together fit in one dense matrix.
+        if (
+            compiled
+            and self.bounds == (None, None)
+            and np.count_nonzero(observed) <= min(x.size // 4, np.iinfo(np.int32).max)
+            and np.array_equal(observed, observed.T)
+            and np.array_equal(x, x.T)
+        ):
+            self.x = x[observed]
+            self.target = csr_matrix(observed)
+            self.target.data = self.x.copy()
+            self.previous = np.zeros_like(w)
+            self.v = None
+        else:
+            self.x = x
+            self.target = x.copy()
+            self.previous = None
+            self.v = x.copy()
+        self.lam = np.zeros_like(self.x)
+        self.x_hat = np.zeros_like(self.x)
 
 
 class AdmmStep(NamedTuple):

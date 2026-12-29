@@ -8,28 +8,29 @@ To cite PySRF, see CITATION.cff (or https://arxiv.org/abs/2605.26921).
 
 from __future__ import annotations
 
-import logging
 import os
 import sys
+import logging
 import warnings
-from collections import defaultdict, deque
+
+from collections import deque, defaultdict
 from collections.abc import Iterator
 
 import numpy as np
+
+from tqdm import tqdm, trange
 from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.exceptions import ConvergenceWarning
-from tqdm import trange
 from sklearn.utils.validation import (
+    validate_data,
     check_is_fitted,
     check_symmetric,
-    validate_data,
 )
-from sklearn.utils._param_validation import Interval, StrOptions, Integral, Real
+from sklearn.utils._param_validation import Real, Integral, Interval, StrOptions
 
-from ._bsum import admm_step_, bsum_step, update_w
+from . import _bsum
+from ._steps import PROGRESS_WINDOW, Step, AdmmStep, AdmmState
 from ._common import is_nan_marker, observation_mask
-from ._steps import PROGRESS_WINDOW, Step
-
 
 logger = logging.getLogger(__name__)
 
@@ -78,7 +79,7 @@ def _initialize_w(
     return w
 
 
-def _validate_bounds(val) -> None:
+def _validate_bounds(val: tuple[float | None, float | None] | None) -> None:
     if val is None:
         return
     lo, hi = val
@@ -92,8 +93,8 @@ def _complete_steps(
     """Yield one BSUM iteration at a time on complete data."""
     ss_x = np.einsum("ij,ij->", x, x)
     while True:
-        w = update_w(x, w, max_iter=max_inner)
-        yield w, bsum_step(x, w, ss_x)
+        w = _bsum.update_w(x, w, max_iter=max_inner)
+        yield w, _bsum.bsum_step(x, w, ss_x)
 
 
 def _missing_steps(
@@ -103,28 +104,11 @@ def _missing_steps(
     rho: float,
     bounds: tuple[float | None, float | None] | None,
     max_inner: int,
-) -> Iterator[tuple[np.ndarray, Step]]:
-    """Yield one ADMM iteration at a time on partially observed data.
-
-    An auxiliary matrix V and dual variables decouple the data-fitting
-    term from the factorization. Each iteration solves the W subproblem
-    on the current target, then admm_step_ updates V, the duals and the
-    next target in one pass.
-    """
-    bound_min, bound_max = bounds if bounds is not None else (None, None)
-
-    lam = np.zeros_like(x)
-    v = x.copy()
-    x_hat = np.empty_like(x)
-    # First solver target: lam / rho + v with lam = 0 is v
-    target = v.copy()
-    # The compiled kernel reads the mask as a uint8 buffer
-    obs = observed_mask.view(np.uint8)
-
+) -> Iterator[tuple[np.ndarray, AdmmStep]]:
+    state = AdmmState(x, observed_mask, w, bounds, compiled=_bsum.BACKEND == "cython")
     while True:
-        w = update_w(target, w, max_iter=max_inner)
-        np.dot(w, w.T, out=x_hat)
-        yield w, admm_step_(x, obs, x_hat, v, lam, target, rho, bound_min, bound_max)
+        w = _bsum.update_w(state.target, w, max_iter=max_inner, previous=state.previous)
+        yield w, _bsum.admm_step_(state, w, rho)
 
 
 class SRF(TransformerMixin, BaseEstimator):
@@ -236,7 +220,7 @@ class SRF(TransformerMixin, BaseEstimator):
         self.bounds = bounds
         self.check_input = check_input
 
-    def _progress_bar(self):
+    def _progress_bar(self) -> tqdm:
         return trange(
             1,
             self.max_outer + 1,
@@ -258,10 +242,11 @@ class SRF(TransformerMixin, BaseEstimator):
             for key, value in metrics.items():
                 history[key].append(value)
 
-            pbar.set_postfix(
-                rec_error=f"{metrics['rec_error']:.3f}",
-                evar=f"{metrics['evar']:.3f}",
-            )
+            if self.verbose:
+                pbar.set_postfix(
+                    rec_error=f"{metrics['rec_error']:.3f}",
+                    evar=f"{metrics['evar']:.3f}",
+                )
 
             if metrics["converged"]:
                 logger.info("Converged at iteration %d", i)
@@ -309,10 +294,7 @@ class SRF(TransformerMixin, BaseEstimator):
                 "No observed entries found in the data. All values are missing."
             )
 
-        if is_nan_marker(self.missing_values) or self.missing_values is None:
-            np.nan_to_num(x, copy=False, nan=0.0, posinf=0.0, neginf=0.0)
-        else:
-            x[~self._observed_mask] = 0.0
+        x[~self._observed_mask] = 0.0
         if self.check_input:
             check_symmetric(self._observed_mask, raise_exception=True)
             x = check_symmetric(x, raise_exception=True, tol=1e-10)
@@ -438,9 +420,9 @@ class SRF(TransformerMixin, BaseEstimator):
             reset=False,
             ensure_2d=True,
             dtype=np.float64,
-            ensure_all_finite="allow-nan"
-            if is_nan_marker(self.missing_values)
-            else True,
+            ensure_all_finite=(
+                "allow-nan" if is_nan_marker(self.missing_values) else True
+            ),
         )
         observed_mask = observation_mask(x, self.missing_values)
         s_hat = self.reconstruct()
