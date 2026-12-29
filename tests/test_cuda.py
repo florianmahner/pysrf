@@ -90,15 +90,17 @@ def test_relative_stopping() -> None:
         )
 
 
-def test_cuda_fit() -> None:
+@pytest.mark.parametrize("limit", [None, 10])
+def test_cuda_fit(limit: int | None) -> None:
     x = np.ones((16, 16))
     np.fill_diagonal(x, np.nan)
-    model = SRF(rank=1, device="cuda", random_state=0)
+    model = SRF(rank=1, max_inner=limit, random_state=0).set_params(device="cuda")
     if not torch.cuda.is_available():
         with pytest.raises(RuntimeError, match="CUDA"):
             model.fit(x)
         return
     w = model.fit_transform(x)
+    assert model.max_inner_ == (120 if limit is None else limit)
     assert isinstance(w, np.ndarray) and model.components_ is w
     assert model.history_["converged"][-1]
     np.testing.assert_allclose(w @ w.T, 1, atol=0.005)
