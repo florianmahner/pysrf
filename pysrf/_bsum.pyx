@@ -20,7 +20,8 @@ BACKEND = "cython"
 INNER_TOL = 1e-6
 
 
-def bsum_step(x: np.ndarray, w: np.ndarray, ss_x: float | None = None) -> BsumStep:
+def bsum_step(x: np.ndarray, w: np.ndarray,
+              ss_x: float | np.float64 | None = None) -> BsumStep:
     """Measure the fit of WW' to x without forming the n x n product.
 
     ss_x is <X, X>, constant across iterations; pass it to skip the
