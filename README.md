@@ -37,15 +37,16 @@ pip install "pysrf[cuda] @ git+https://github.com/florianmahner/pysrf.git"
 ```
 
 ```python
-model = SRF(rank=10, device="cuda", max_inner=120, random_state=42)
+model = SRF(rank=10, device="cuda", random_state=42)
 w = model.fit_transform(s)  # Missing entries are NaN. Observed zeros count.
 ```
 
 CUDA computes all BSUM proposals in parallel and minimizes the loss along
 their shared direction. CPU updates one coordinate at a time. Both use the
 same outer ADMM convergence test and return NumPy arrays. The different
-update orders can lead to different fits. The default `max_inner` is 10 on
-both devices. Increase it when parallel updates need more sweeps.
+update orders can lead to different fits. By default, each update allows
+up to 120 sweeps on CUDA and 10 on CPU. Supply `max_inner` to override
+the limit. After fitting, `model.max_inner_` records the limit used.
 
 See **[florianmahner.github.io/pysrf](https://florianmahner.github.io/pysrf/)** for installation details, walkthroughs, examples, and the API reference.
 

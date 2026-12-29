@@ -6,16 +6,16 @@ from helpers import make_symmetric_matrix
 from pysrf import SRF
 
 
-def test_srf_initialization():
+def test_srf_initialization() -> None:
     model = SRF(rank=5, random_state=42)
     assert model.rank == 5
     assert model.rho == 3.0
     assert model.max_outer == 100
-    assert model.max_inner == 10
+    assert model.max_inner is None
     assert model.tol == 1e-3
 
 
-def test_srf_fit_complete_data():
+def test_srf_fit_complete_data() -> None:
     np.random.seed(42)
     n, rank = 20, 5
     s = make_symmetric_matrix(n, rank, noise_level=0.01, seed=42)
@@ -28,6 +28,7 @@ def test_srf_fit_complete_data():
     assert hasattr(model, "components_")
     assert hasattr(model, "n_iter_")
     assert hasattr(model, "history_")
+    assert model.max_inner_ == 10
 
 
 def test_srf_fit_transform():

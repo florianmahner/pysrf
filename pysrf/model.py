@@ -135,8 +135,8 @@ class SRF(TransformerMixin, BaseEstimator):
     max_outer : int, default=100
         Maximum number of outer optimization iterations; the stall rule
         usually stops far earlier
-    max_inner : int, default=10
-        Maximum iterations for the W update per outer iteration
+    max_inner : int or None, default=None
+        Maximum sweeps per W update. None selects 10 on CPU and 120 on CUDA.
     tol : float, default=1e-3
         Relative convergence tolerance. Fitting stops when the relative
         fit ||X - WW'||_F / ||X||_F over observed entries falls below tol
@@ -173,6 +173,8 @@ class SRF(TransformerMixin, BaseEstimator):
         Alias for w_ (sklearn compatibility)
     n_iter_ : int
         Number of outer iterations performed
+    max_inner_ : int
+        Sweep limit used for this fit
     history_ : dict
         Optimization metrics per iteration
 
@@ -193,7 +195,7 @@ class SRF(TransformerMixin, BaseEstimator):
         "rank": [Interval(Integral, 1, None, closed="left")],
         "rho": [Interval(Real, 0.0, None, closed="neither")],
         "max_outer": [Interval(Integral, 1, None, closed="left")],
-        "max_inner": [Interval(Integral, 1, None, closed="left")],
+        "max_inner": [None, Interval(Integral, 1, None, closed="left")],
         "tol": [Interval(Real, 0.0, None, closed="left")],
         "init": [StrOptions({"random", "random_sqrt"})],
         "verbose": [Interval(Integral, 0, None, closed="left")],
@@ -209,7 +211,7 @@ class SRF(TransformerMixin, BaseEstimator):
         rank: int = 10,
         rho: float = 3.0,
         max_outer: int = 100,
-        max_inner: int = 10,
+        max_inner: int | None = None,
         tol: float = 1e-3,
         verbose: int = 0,
         init: str = "random_sqrt",
@@ -347,6 +349,7 @@ class SRF(TransformerMixin, BaseEstimator):
         """
         x = self._validate_input(x)
         w = _initialize_w(x, self.rank, self.init, self.random_state)
+        max_inner = self.max_inner or (120 if self.device == "cuda" else 10)
 
         steps: Iterator[tuple[np.ndarray | Tensor, Step]]
         if self.device == "cuda":
@@ -365,15 +368,17 @@ class SRF(TransformerMixin, BaseEstimator):
                 self._observed_mask,
                 torch.as_tensor(w, device="cuda"),
                 self.rho,
-                self.max_inner,
+                max_inner,
             )
         elif self._observed_mask.all():
-            steps = _complete_steps(x, w, self.max_inner)
+            steps = _complete_steps(x, w, max_inner)
         else:
             steps = _missing_steps(
-                x, self._observed_mask, w, self.rho, self.bounds, self.max_inner
+                x, self._observed_mask, w, self.rho, self.bounds, max_inner
             )
-        return self._fit_loop(steps)
+        self._fit_loop(steps)
+        self.max_inner_ = max_inner
+        return self
 
     def transform(self, x: np.ndarray) -> np.ndarray:
         """Return the learned embedding matrix W.
