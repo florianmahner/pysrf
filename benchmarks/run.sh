@@ -21,5 +21,5 @@ $PYTHON -m pytest tests/test_bsum.py -v
 
 echo ""
 echo "=== Performance Benchmark ==="
-$PYTHON -u benchmarks/bench_bsum.py
+$PYTHON -u benchmarks/bench_bsum.py | tee benchmarks/benchmark.csv
 $PYTHON -u benchmarks/bench_fit.py
