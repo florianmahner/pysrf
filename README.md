@@ -29,6 +29,24 @@ model = SRF(rank=10, random_state=42)
 w = model.fit_transform(s)
 ```
 
+For missing data without reconstruction bounds, install the optional CUDA
+dependencies and use a CUDA-enabled PyTorch build.
+
+```bash
+pip install "pysrf[cuda] @ git+https://github.com/florianmahner/pysrf.git"
+```
+
+```python
+model = SRF(rank=10, device="cuda", max_inner=120, random_state=42)
+w = model.fit_transform(s)  # Missing entries are NaN. Observed zeros count.
+```
+
+CUDA computes all BSUM proposals in parallel and minimizes the loss along
+their shared direction. CPU updates one coordinate at a time. Both use the
+same outer ADMM convergence test and return NumPy arrays. The different
+update orders can lead to different fits. The default `max_inner` is 10 on
+both devices. Increase it when parallel updates need more sweeps.
+
 See **[florianmahner.github.io/pysrf](https://florianmahner.github.io/pysrf/)** for installation details, walkthroughs, examples, and the API reference.
 
 ## Citation

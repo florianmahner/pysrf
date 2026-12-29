@@ -1,8 +1,9 @@
 import numpy as np
 import pytest
-from pysrf import SRF
 
 from helpers import make_symmetric_matrix
+
+from pysrf import SRF
 
 
 def test_srf_initialization():
@@ -155,3 +156,12 @@ def test_monotonicity():
 
     loss = model.history_["rec_error"]
     assert np.all(np.diff(loss) <= 0)
+
+
+def test_cuda_requires_unbounded_missing_data() -> None:
+    x = np.eye(4)
+    with pytest.raises(ValueError, match="CUDA"):
+        SRF(device="cuda").fit(x)
+    x[0, 0] = np.nan
+    with pytest.raises(ValueError, match="CUDA"):
+        SRF(device="cuda", bounds=(0, 1)).fit(x)

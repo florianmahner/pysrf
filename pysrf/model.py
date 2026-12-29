@@ -13,6 +13,7 @@ import sys
 import logging
 import warnings
 
+from typing import TYPE_CHECKING
 from collections import deque, defaultdict
 from collections.abc import Iterator
 
@@ -31,6 +32,9 @@ from sklearn.utils._param_validation import Real, Integral, Interval, StrOptions
 from . import _bsum
 from ._steps import PROGRESS_WINDOW, Step, AdmmStep, AdmmState
 from ._common import is_nan_marker, observation_mask
+
+if TYPE_CHECKING:
+    from torch import Tensor
 
 logger = logging.getLogger(__name__)
 
@@ -155,6 +159,11 @@ class SRF(TransformerMixin, BaseEstimator):
         symmetric. Set to False for large matrices where the input is
         known to be valid, to avoid allocating temporary arrays during
         the symmetry check.
+    device : {"cpu", "cuda"}, default="cpu"
+        CUDA uses parallel BSUM for missing data without bounds. Each inner
+        solve stops after at least two sweeps when the largest proposed
+        coordinate change is at most 1e-6 times the largest weight, or at
+        max_inner. Requires the optional cuda extra.
 
     Attributes
     ----------
@@ -192,6 +201,7 @@ class SRF(TransformerMixin, BaseEstimator):
         "missing_values": [None, Real, np.nan],
         "bounds": [None, tuple],
         "check_input": ["boolean"],
+        "device": [StrOptions({"cpu", "cuda"})],
     }
 
     def __init__(
@@ -207,6 +217,7 @@ class SRF(TransformerMixin, BaseEstimator):
         missing_values: float | None = np.nan,
         bounds: tuple[float, float] | None = (None, None),
         check_input: bool = True,
+        device: str = "cpu",
     ) -> None:
         self.rank = rank
         self.rho = rho
@@ -219,6 +230,7 @@ class SRF(TransformerMixin, BaseEstimator):
         self.missing_values = missing_values
         self.bounds = bounds
         self.check_input = check_input
+        self.device = device
 
     def _progress_bar(self) -> tqdm:
         return trange(
@@ -229,7 +241,7 @@ class SRF(TransformerMixin, BaseEstimator):
             mininterval=10.0 if not sys.stderr.isatty() else 0.1,
         )
 
-    def _fit_loop(self, steps: Iterator[tuple[np.ndarray, Step]]) -> SRF:
+    def _fit_loop(self, steps: Iterator[tuple[np.ndarray | Tensor, Step]]) -> SRF:
         """Drive the outer iterations; steps yields one measurement each."""
         history = defaultdict(list)
 
@@ -259,8 +271,8 @@ class SRF(TransformerMixin, BaseEstimator):
                 ConvergenceWarning,
             )
 
-        self.w_ = w
-        self.components_ = w
+        self.w_ = w if isinstance(w, np.ndarray) else w.cpu().numpy()
+        self.components_ = self.w_
         self.n_iter_ = i
         self.history_ = history
 
@@ -306,7 +318,7 @@ class SRF(TransformerMixin, BaseEstimator):
         observed_sumsq = np.einsum("ij,ij->", x, x)
         self._total_ss = observed_sumsq - n_observed * observed_mean**2
 
-        if self.verbose:
+        if self.verbose and self.device == "cpu":
             n_threads = os.environ.get("OMP_NUM_THREADS", "1")
             logger.info(
                 "Using %s BLAS thread(s). For faster fitting, set "
@@ -336,7 +348,26 @@ class SRF(TransformerMixin, BaseEstimator):
         x = self._validate_input(x)
         w = _initialize_w(x, self.rank, self.init, self.random_state)
 
-        if self._observed_mask.all():
+        steps: Iterator[tuple[np.ndarray | Tensor, Step]]
+        if self.device == "cuda":
+            if self._observed_mask.all() or self.bounds not in (None, (None, None)):
+                raise ValueError("CUDA requires missing data and no bounds.")
+            try:
+                import torch
+            except ImportError as exc:
+                raise ImportError("Install pysrf[cuda] to use CUDA.") from exc
+            if not torch.cuda.is_available():
+                raise RuntimeError("CUDA is unavailable in this PyTorch environment.")
+            from ._cuda import missing_steps
+
+            steps = missing_steps(
+                x,
+                self._observed_mask,
+                torch.as_tensor(w, device="cuda"),
+                self.rho,
+                self.max_inner,
+            )
+        elif self._observed_mask.all():
             steps = _complete_steps(x, w, self.max_inner)
         else:
             steps = _missing_steps(
